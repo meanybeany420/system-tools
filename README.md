@@ -23,6 +23,7 @@ Commands go in `~/.local/bin`, with themes and launcher entries in your XDG dire
 
 - `quick-audio` / `quick-brightness`: open a rofi prompt, or pass a number from 0 to 100.
 - `display-menu`: pick a display layout.
+- `display-scale`: one percentage box for the focused screen (mirrors use their source). Enter applies/saves, Esc cancels. Type `125` for 125%; whole numbers 50–300 snap to a compatible scale.
 - `clipboard-watch`: record clipboard history while it's running. Start it yourself when you want it; don't run duplicate watchers.
 - `clipboard-stack`: open that history. It stays local, but can still contain private stuff.
 - `focus-mode 20`: start a 20-minute timer. `focus-mode stop` ends it.
@@ -34,7 +35,7 @@ Each command has `--help`. You can also find the graphical tools in your applica
 
 These are Linux desktop tools. The menus need a working Wayland / Hyprland session, audio needs PipeWire and WirePlumber, and brightness needs a supported backlight with the right permissions. External-monitor brightness isn't supported.
 
-Display switching needs Hyprland 0.57+ with Lua config. It handles one primary panel and at most one external output, not rotated, flipped or virtual outputs. Run it again after hotplug or a config reload.
+Display tools need Hyprland 0.57+ with Lua config. They use preferred modes and handle one primary panel and at most one external output, not rotated, flipped or virtual outputs. Scale changes keep the current supported layout and save just that screen's role scale in the settings below; custom layouts are left alone. Run `display-menu` again after hotplug or a config reload.
 
 For connector or scale overrides, create `~/.config/hypr/system-tools-displays.json` (under `$XDG_CONFIG_HOME` if set):
 

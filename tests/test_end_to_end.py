@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 import time
@@ -20,7 +21,7 @@ class InstalledToolsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='system-tools-real-artifacts-')
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.home = self.base / 'new home with spaces'
+        self.home = self.base / 'new home with spaces % dollar $'
         self.home.mkdir()
         self.checkout = self.base / 'checkout'
         self.checkout.mkdir()
@@ -69,7 +70,29 @@ class InstalledToolsTests(unittest.TestCase):
         self.assertEqual(shell.returncode, 0, shell.stderr)
         self.assertIn(str(self.home / '.local/bin/quick-audio'), shell.stdout)
         self.assertFalse((self.home / 'FAKE-command-calls').exists())
-        self.assertEqual(len(list((self.home / 'data/applications').glob('*.desktop'))), 5)
+        self.assertEqual(len(list((self.home / 'data/applications').glob('*.desktop'))), 6)
+
+    @unittest.skipUnless(shutil.which('gio'), 'gio unavailable')
+    def test_display_scale_launcher_opens_only_one_cancellable_box(self):
+        # Installed real command, fake compositor query and fake Escape key.
+        snapshot = [dict(name='eDP-8', id=0, width=1920, height=1080, scale=1,
+                         x=0, y=0, focused=True, mirrorOf='none', disabled=False)]
+        (self.fake / 'hyprctl').write_text('#!/bin/sh\nprintf \'%s\\n\' ' + shlex.quote(json.dumps(snapshot)) + '\n')
+        (self.fake / 'rofi').write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/scale-box"\nexit 1\n')
+        desktop = self.home / 'data/applications/system-tools-display-scale.desktop'
+        self.assertTrue(desktop.is_file(), 'Display Scale launcher is missing')
+        result = subprocess.run(['gio', 'launch', str(desktop)], env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        box = self.home / 'scale-box'
+        deadline = time.monotonic() + 3
+        while not box.exists() and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertTrue(box.is_file(), 'Installed launcher did not reach the textbox')
+        self.assertEqual(len(box.read_text().splitlines()), 1)
+        self.assertIn('children: [ inputbar ]', box.read_text())
+        self.assertFalse((self.home / 'config/hypr/system-tools-displays.json').exists())
+        self.assertFalse((self.home / 'config/hypr/monitor-mode').exists())
 
     def test_real_installed_focus_worker_finishes_after_checkout_moves(self):
         def stop_worker():

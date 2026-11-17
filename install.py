@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parent
 START = '# >>> system-tools managed PATH >>>'
 END = '# <<< system-tools managed PATH <<<'
 TOOLS = {'quick-audio': 'Quick Audio', 'quick-brightness': 'Quick Brightness',
-         'display-menu': 'Display Menu', 'clipboard-stack': 'Clipboard Stack',
+         'display-menu': 'Display Menu', 'display-scale': 'Display Scale',
+         'clipboard-stack': 'Clipboard Stack',
          'focus-mode': 'Focus Mode'}
 
 

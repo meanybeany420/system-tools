@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""A single percentage textbox for the focused display."""
+import fcntl
+import json
+import os
+import tempfile
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import re
+import subprocess
+import math
+import struct
+import sys
+
+
+def nearest_scale(monitor, requested):
+    """Hyprland 0.57.2 integer logical pixels, including off-grid float scales."""
+    width, height = monitor["width"], monitor["height"]
+    if width <= 0 or height <= 0:
+        raise ValueError("Cannot determine the display resolution")
+
+    def clean(scale):
+        return (width / scale).is_integer() and (height / scale).is_integer()
+
+    candidates = {step / 120 for step in range(60, 361) if clean(step / 120)}
+    common = math.gcd(width, height)
+    for divisor in range(math.ceil(common / 3), math.floor(common / 0.5) + 1):
+        scale = struct.unpack("f", struct.pack("f", common / divisor))[0]
+        if clean(scale):
+            candidates.add(scale)
+    if not candidates:
+        raise ValueError("No valid display scale found")
+    return min(candidates, key=lambda scale: (abs(scale - requested), -scale))
+
+
+# The installed sibling owns connector discovery, layout geometry and locking.
+_loader = importlib.machinery.SourceFileLoader("system_tools_display_menu", str(Path(__file__).resolve().with_name("display-menu")))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+display = importlib.util.module_from_spec(_spec)
+_loader.exec_module(display)
+
+
+def target_monitor(items):
+    active = [m for m in items if not m.get("disabled") and m.get("width", 0) > 0 and m.get("height", 0) > 0]
+    sources = [m for m in active if not display.is_mirror(m)]
+    focused = next((m for m in active if m.get("focused")), None)
+    if focused and display.is_mirror(focused):
+        source = next((m for m in sources if focused["mirrorOf"] in
+                       (m["name"], m["id"], str(m["id"]))), None)
+        if source is None:
+            raise ValueError("Cannot resolve the focused mirror's source")
+        return source
+    if focused:
+        return focused
+    if sources:
+        return sources[0]
+    raise ValueError("No active display source")
+
+
+def fingerprint(items):
+    keys = ("name", "id", "width", "height", "scale", "x", "y", "transform", "mirrorOf", "disabled", "availableModes")
+    return sorted(({key: m.get(key) for key in keys} for m in items), key=lambda m: m["name"])
+
+
+def save_settings(settings):
+    path = display.SETTINGS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".display-scale-", delete=False) as stream:
+            name = stream.name
+            stream.write(json.dumps(settings, indent=2) + "\n")
+        os.replace(name, path)
+    finally:
+        if name and os.path.exists(name):
+            os.unlink(name)
+
+
+def observed_mode(items, outputs):
+    active = [m for m in items if not m.get("disabled") and m.get("width", 0) > 0]
+    for monitor in active:
+        modes = monitor.get("availableModes", [])
+        resolution = re.match(r"^(\d+)x(\d+)@", modes[0]) if modes else None
+        if not resolution or tuple(map(int, resolution.groups())) != (monitor["width"], monitor["height"]):
+            raise ValueError("Use the preferred display resolution before changing scale")
+    if not active or min(m["x"] for m in active) != 0 or any(m["y"] != 0 for m in active):
+        raise ValueError("Custom display positions are unsupported; layout unchanged")
+    mode = next((mode for mode in ("laptop", "external", "mirror", "left", "right")
+                 if display.layout_matches(mode, items, outputs)), None)
+    if mode is None:
+        raise ValueError("Custom display layout is unsupported; layout unchanged")
+    return mode
+
+
+def verify(items, before, mode, outputs):
+    if not display.layout_matches(mode, items, outputs):
+        raise RuntimeError("Display layout did not match after scale change")
+    old = {m["name"]: m for m in before}
+    for monitor in items:
+        if monitor.get("disabled") or not monitor.get("width"):
+            continue
+        role = "laptop" if monitor["name"] == outputs["laptop"] else "external"
+        if not math.isclose(monitor["scale"], outputs[role + "_scale"], rel_tol=1e-6, abs_tol=1e-6):
+            raise RuntimeError("Compositor did not apply the requested scale")
+        if (monitor["width"], monitor["height"]) != (old[monitor["name"]]["width"], old[monitor["name"]]["height"]):
+            raise RuntimeError("Display resolution changed unexpectedly")
+
+
+def focus(name):
+    display.hypr("dispatch", "focusmonitor", name)
+    if not any(m["name"] == name and m.get("focused") for m in display.monitors()):
+        raise RuntimeError("Could not restore display focus")
+
+
+def change(before, target_name, percent):
+    # Share the layout helper's lock, so the two commands cannot race.
+    display.RUNTIME.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        display.RUNTIME.chmod(0o700)
+    with (display.RUNTIME / f"display-menu-{os.getuid()}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("A display change is already in progress") from None
+        current = display.monitors()
+        if fingerprint(current) != fingerprint(before):
+            raise RuntimeError("Displays changed while the box was open; reopen Display Scale")
+        outputs = display.resolve_outputs(current)
+        mode = observed_mode(current, outputs)
+        if not display.MODULE.is_file():
+            raise RuntimeError("Supporting Lua module is missing; run the installer")
+        if display.SETTINGS.is_symlink():
+            raise ValueError("Refusing to replace symlinked display settings")
+        previous = display.SETTINGS.read_bytes() if display.SETTINGS.exists() else None
+        settings = json.loads(previous) if previous is not None else {}
+        # Apply the observed scales, not unrelated saved overrides.
+        for role in ("laptop", "external"):
+            monitor = next((m for m in current if m["name"] == outputs[role]), None)
+            if monitor and isinstance(monitor.get("scale"), (int, float)) and monitor["scale"] > 0:
+                outputs[role + "_scale"] = monitor["scale"]
+        target = next(m for m in current if m["name"] == target_name)
+        role = "laptop" if target_name == outputs["laptop"] else "external"
+        changed = dict(outputs)
+        changed[role + "_scale"] = nearest_scale(target, percent / 100)
+        settings[role + "_scale"] = changed[role + "_scale"]
+        capability = display.hypr("repl", 'type(hl) == "table" and type(hl.monitor) == "function" and '
+                                  'type(hl.get_monitors) == "function" and type(hl.timer) == "function"')
+        if capability != "true":
+            raise RuntimeError("Requires an active Hyprland Lua configuration (0.57+)")
+        try:
+            applied = display.apply(mode, changed)
+            verify(applied, current, mode, changed)
+            focus(target_name)
+            if (display.SETTINGS.read_bytes() if display.SETTINGS.exists() else None) != previous:
+                raise RuntimeError("Display settings changed during apply; not overwriting them")
+            save_settings(settings)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            try:
+                restored = display.apply(mode, outputs)
+                verify(restored, current, mode, outputs)
+                focus(target_name)
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as recovery:
+                raise RuntimeError(f"{error}; recovery also failed: {recovery}; run display-menu laptop") from error
+            raise
+    return 0
+
+
+def dialog():
+    before = display.monitors()
+    target = target_monitor(before)
+    result = subprocess.run(
+        ["rofi", "-m", "-1", "-dmenu", "-no-config", "-theme", str(display.THEME),
+         "-p", "Display scale (%)", "-theme-str",
+         'window { width: 360px; } mainbox { children: [ inputbar ]; } entry { placeholder: "125"; }'],
+        input="", text=True, capture_output=True)
+    if result.returncode:
+        return 0
+    value = result.stdout.strip()
+    if not re.fullmatch(r"[0-9]{2,3}", value) or not 50 <= int(value) <= 300:
+        raise ValueError("Enter a whole percentage from 50 to 300, e.g. 125 (not 1.25)")
+    return change(before, target["name"], int(value))
+
+
+def main():
+    if sys.argv[1:] in (["--help"], ["-h"]):
+        print("""Usage: display-scale
+Open one percentage textbox: 125 means 125%. Enter applies and saves;
+Escape cancels. Accepts whole percentages 50..300 and snaps to a compatible
+scale. Uses display-menu's Hyprland 0.57+ Lua helper and per-role settings.
+Supports one primary and at most one external, preferred modes, no rotation.
+Only existing supported layouts are changed; custom layouts are left alone.
+Run display-menu after a config reload/hotplug to reuse saved scales.
+""")
+        return 0
+    if len(sys.argv) != 1:
+        print("Usage: display-scale", file=sys.stderr)
+        return 2
+    return dialog()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f"Display scale failed: {error}", file=sys.stderr)
+        try:
+            subprocess.run(["notify-send", "Display scale", str(error)], timeout=3, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        sys.exit(1)

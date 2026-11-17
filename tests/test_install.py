@@ -29,7 +29,7 @@ class InstallTests(unittest.TestCase):
                 shutil.copy2(source, self.repo / name)
         for directory in ('bin', 'config/rofi', 'config/hypr'):
             (self.repo / directory).mkdir(parents=True, exist_ok=True)
-        for name in ('quick-audio', 'quick-brightness', 'display-menu', 'clipboard-stack', 'focus-mode', 'clipboard-watch', 'system-tools-doctor'):
+        for name in ('quick-audio', 'quick-brightness', 'display-menu', 'display-scale', 'clipboard-stack', 'focus-mode', 'clipboard-watch', 'system-tools-doctor'):
             f = self.repo / 'bin' / name
             f.write_text('#!/bin/bash\nprintf "test-tool\\n"\n')
             f.chmod(0o755)
@@ -91,7 +91,7 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.home / '.config/rofi/quick-audio.rasi').exists())
         self.assertTrue((self.home / '.config/hypr/system-tools-monitors.lua').exists())
         desktops = list((self.home / '.local/share/applications').glob('system-tools-*.desktop'))
-        self.assertEqual(len(desktops), 5)
+        self.assertEqual(len(desktops), 6)
         self.assertFalse(any('clipboard-watch' in p.read_text() for p in desktops))
         self.assertNotIn(str(self.repo), (self.home / '.bashrc').read_text())
         # Installed commands and PATH setup must survive removal of the checkout.
@@ -139,7 +139,7 @@ class InstallTests(unittest.TestCase):
         for name in ('rofi/config.rasi', 'hypr/hyprland.conf', 'hypr/hyprland.lua'):
             self.assertEqual((config / name).read_text(), 'MY GLOBAL CONFIG')
         desktops = list((Path(self.env['XDG_DATA_HOME']) / 'applications').glob('*.desktop'))
-        self.assertEqual(len(desktops), 5)
+        self.assertEqual(len(desktops), 6)
         for desktop in desktops:
             self.assertIn('%%', desktop.read_text())
             if shutil.which('desktop-file-validate'):
