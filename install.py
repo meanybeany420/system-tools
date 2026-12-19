@@ -17,7 +17,8 @@ END = '# <<< system-tools managed PATH <<<'
 TOOLS = {'quick-audio': 'Quick Audio', 'quick-brightness': 'Quick Brightness',
          'display-menu': 'Display Menu', 'display-scale': 'Display Scale',
          'clipboard-stack': 'Clipboard Stack',
-         'focus-mode': 'Focus Mode'}
+         'focus-mode': 'Focus Mode', 'quick-links': 'Quick Links',
+         'docfinder': 'Document Finder', 'keybindings': 'Keybindings'}
 
 
 def xdg(name, default):
@@ -127,15 +128,16 @@ def install():
     planned = []
     for source in sorted((ROOT / 'bin').iterdir()):
         if source.is_file():
-            planned.append((home / '.local/bin' / source.name, source.read_bytes(), (stat.S_IMODE(source.stat().st_mode) & 0o777) | 0o111))
+            planned.append((home / '.local/bin' / source.name, source.read_bytes(), 0o644 if source.suffix in ('.lua', '.py') else 0o755))
     for directory in ('rofi', 'hypr'):
         for source in sorted((ROOT / 'config' / directory).iterdir()):
             if source.is_file() and source.name not in ('config.rasi', 'hyprland.conf', 'hyprland.lua'):
                 planned.append((config / directory / source.name, source.read_bytes(), 0o644))
     for command, name in TOOLS.items():
+        categories = 'Utility;' if command == 'clipboard-stack' else 'Utility;X-RofiTools;'
         text = ('[Desktop Entry]\nType=Application\nVersion=1.0\n' + f'Name={name}\n'
                 + f'Exec={desktop_exec(home / ".local/bin" / command)}\n'
-                + 'Terminal=false\nCategories=Utility;\n')
+                + f'Terminal=false\nCategories={categories}\n')
         planned.append((data / 'applications' / f'system-tools-{command}.desktop', text.encode(), 0o644))
     snippet = config / 'system-tools/path.bash'
     local_bin = shlex.quote(str(home / '.local/bin'))

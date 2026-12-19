@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+import os
+import shutil
+import subprocess
+import webbrowser
+from pathlib import Path
+import sys
+
+if sys.argv[1:] in (['--help'], ['-h']):
+    print('Usage: docfinder')
+    raise SystemExit
+
+home = Path.home()
+roots = [home / "Documents", home / "Downloads"]
+roots.extend(Path(p).expanduser().absolute() for p in os.getenv("DOCFINDER_PATHS", "").split(os.pathsep) if p)
+paths = sorted({path for root in roots for path in root.rglob("*")
+                if path.suffix.lower() in {".pdf", ".html", ".htm"} and path.is_file()})
+if not paths:
+    raise SystemExit(subprocess.call(["rofi", "-e", "No PDF or HTML documents found"]))
+
+# Keep arbitrary file names out of the row protocol; open by original index.
+rows = ["".join(c if c.isprintable() else " " for c in f"{p.name} — {p.parent}") for p in paths]
+args = ["rofi", "-dmenu", "-i", "-kb-row-down", "Down,Control+n,Control+j",
+        "-kb-row-up", "Up,Control+p,Control+k", "-kb-remove-to-eol", "",
+        "-kb-accept-entry", "Control+m,Return,KP_Enter",
+        "-no-custom", "-format", "i", "-theme-str", "inputbar { children: [ prompt, entry ]; }", "-p", "Documents"]
+result = subprocess.run(args, input="\n".join(rows), stdout=subprocess.PIPE, text=True)
+index = result.stdout.strip()
+if result.returncode or not index.isdecimal() or int(index) >= len(paths):
+    raise SystemExit
+path = paths[int(index)]
+if path.suffix.lower() == ".pdf":
+    reader = shutil.which("pdf-reader") or shutil.which(str(home / ".local/bin/pdf-reader"))
+    if reader and subprocess.call([reader, path]) == 0:
+        raise SystemExit
+elif webbrowser.open(path.as_uri()):
+    raise SystemExit
+raise SystemExit(subprocess.call(["xdg-open", path]))

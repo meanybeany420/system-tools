@@ -21,11 +21,15 @@ Commands go in `~/.local/bin`, with themes and launcher entries in your XDG dire
 
 ## Use them
 
-- `quick-audio` / `quick-brightness`: open a rofi prompt, or pass a number from 0 to 100.
+- `rofi-launch apps`: one app list. `rofi-launch tools`: just the tools. Both use fuzzy matching, fzf-v2 sorting and Ctrl+j/k. I bind them to Alt+Space and Alt+R.
+- `quick-audio` / `quick-brightness`: j/k adjust by one, d/u jump to the previous/next ten. Changes are immediate. Type a percentage and press Enter, or pass it on the command line. Audio allows 150% (can distort); brightness stops at 100%. Tab cycles backlights.
+- `quick-links`: type `:new`, `:edit` or `:delete`. Links stay in your local config.
+- `keybindings`: filter by app and search. Reads Hyprland, Ghostty and tmux config files on launch, not runtime overrides. Try `keybindings --app tmux --grep copy`.
+- `docfinder`: find PDFs and HTML in Documents and Downloads. Add folders with `DOCFINDER_PATHS` (colon-separated). Uses `pdf-reader` if installed, otherwise your default viewer.
 - `display-menu`: pick a display layout.
-- `display-scale`: one percentage box for the focused screen (mirrors use their source). Enter applies/saves, Esc cancels. Type `125` for 125%; whole numbers 50–300 snap to a compatible scale.
+- `display-scale`: Tab or Shift+Tab to choose an active screen (mirrors use their source). Enter applies/saves, Esc cancels. Type `125` for 125%; whole numbers 50–300 snap to a compatible scale.
 - `clipboard-watch`: record clipboard history while it's running. Start it yourself when you want it; don't run duplicate watchers.
-- `clipboard-stack`: open that history. It stays local, but can still contain private stuff.
+- `clipboard-stack`: open history in a separate Ghostty/Neovim buffer (Super+V on my setup). Enter copies, `dd` deletes, `/` searches previews. Use `:pin`, `:unpin`, `:pause`, `:resume`, `:clear` or `:refresh`. History stays on disk and may contain private data. Clear keeps pins.
 - `focus-mode 20`: start a 20-minute timer. `focus-mode stop` ends it.
 - `system-tools-doctor`: check dependencies and installed files. Add `--session` for read-only desktop checks.
 
@@ -33,7 +37,7 @@ Each command has `--help`. You can also find the graphical tools in your applica
 
 ## A few setup notes
 
-These are Linux desktop tools. The menus need a working Wayland / Hyprland session, audio needs PipeWire and WirePlumber, and brightness needs a supported backlight with the right permissions. External-monitor brightness isn't supported.
+These are Linux desktop tools. The menus need a working Wayland / Hyprland session, audio needs PipeWire and WirePlumber, and brightness needs a supported backlight with the right permissions. External brightness needs optional `ddcutil`, I²C permissions and DDC/CI support. Use a Rofi build with `fzf-v2` and Neovim 0.10 or newer.
 
 Display tools need Hyprland 0.57+ with Lua config. They use preferred modes and handle one primary panel and at most one external output, not rotated, flipped or virtual outputs. Scale changes keep the current supported layout and save just that screen's role scale in the settings below; custom layouts are left alone. Run `display-menu` again after hotplug or a config reload.
 
@@ -53,6 +57,8 @@ invisible=1
 ```
 
 Nothing starts automatically during installation. After pulling updates, rerun the installer. Keep clipboard data, logs and machine-specific settings out of Git.
+
+`optional/` isn't installed automatically. The theme switcher expects my desktop-themes layout, with a `current` symlink. F2 toggles favourites and F3 restores the previous theme. The battery wrappers need a compatible BAT0, systemd and polkit. Review the helper before running: Undercharged can actively discharge to 80% while plugged in. Keep the `bin/` and `lib/` directories together.
 
 ## Checks
 

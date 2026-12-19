@@ -240,9 +240,16 @@ them. Run display-menu again after reconnecting or reloading Hyprland.
     if len(sys.argv) == 2:
         mode = sys.argv[1]
     else:
+        snapshot = monitors()
+        outputs = resolve_outputs(snapshot)
+        active = next((i for i, m in enumerate(MODES.values()) if m != 'auto'
+                       and layout_matches(m, snapshot, outputs)), 0)
+        connected = ', '.join(m['name'] for m in snapshot)
         result = subprocess.run(
-            ["rofi", "-dmenu", "-no-config", "-theme", str(THEME), "-i", "-no-custom", "-p", "Display mode",
-             "-kb-row-down", "Down,Control+n,j", "-kb-row-up", "Up,Control+p,k"],
+            ["rofi", "-dmenu", "-no-config", "-theme", str(THEME), "-i", "-no-custom", "-theme-str", "inputbar { children: [ prompt, entry ]; }", "-p", f"Display · {connected}",
+             "-selected-row", str(active), "-a", str(active),
+             "-kb-accept-entry", "Return,KP_Enter,Control+m", "-kb-remove-to-eol", "",
+             "-kb-row-down", "Down,Control+n,Control+j", "-kb-row-up", "Up,Control+p,Control+k"],
             input="\n".join(MODES), capture_output=True, text=True,
         )
         if result.returncode != 0:

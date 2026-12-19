@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-}" in
+    80|100) ;;
+    *) printf 'Usage: %s {80|100}\n' "$0" >&2; exit 2;;
+esac
+helper="$(dirname -- "$(readlink -f -- "$0")")/../lib/battery-charge-limit.py"
+
+# Rofi has no terminal for pkexec's text authentication agent.
+if [[ ! -t 0 && ${XDG_CURRENT_DESKTOP:-} == Hyprland ]] && ! pgrep -u "$UID" -x hyprpolkitagent >/dev/null; then
+    if systemctl --user start hyprpolkitagent.service; then
+        # shortcut: Type=simple starts before registration; use readiness if the unit adds it.
+        sleep 0.5
+    fi
+fi
+
+# Always authenticate and re-apply, even if thresholds already match: an
+# above-limit battery may still need a new discharge monitor.
+if output=$(pkexec /usr/bin/python3 "$helper" "$1" 2>&1); then
+    printf '%s\n' "$output"
+    if command -v notify-send >/dev/null; then
+        notify-send 'Battery mode applied' "$output" || true
+    fi
+else
+    case $? in
+        126) output='Authentication cancelled.' ;;
+        127) output="${output:-Authentication unavailable.} Check the polkit agent or run battery-charge-limit $1 in a terminal." ;;
+    esac
+    printf '%s\n' "$output" >&2
+    if command -v notify-send >/dev/null; then
+        notify-send 'Battery mode failed' "$output" || true
+    fi
+    exit 1
+fi

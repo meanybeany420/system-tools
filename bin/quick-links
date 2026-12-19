@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+import fcntl
+import json
+import os
+import subprocess
+from pathlib import Path
+import sys
+
+if sys.argv[1:] in (['--help'], ['-h']):
+    print('Usage: quick-links')
+    raise SystemExit
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
+
+store = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "rofi-tools/quick-links.json"
+commands = (":new", ":edit", ":delete")
+
+
+def ask(prompt, rows=None, initial=""):
+    args = ["rofi", "-dmenu", "-i", "-kb-row-down", "Down,Control+n,Control+j",
+        "-kb-row-up", "Up,Control+p,Control+k", "-kb-remove-to-eol", "",
+        "-kb-accept-entry", "Control+m,Return,KP_Enter", "-theme-str", "inputbar { children: [ prompt, entry ]; }", "-p", prompt]
+    args += ["-no-custom"] if rows is not None else ["-filter", initial]
+    result = subprocess.run(args, input="\n".join(rows or []), text=True, stdout=subprocess.PIPE)
+    answer = result.stdout.strip()
+    if result.returncode or not answer or (rows is not None and answer not in rows):
+        raise SystemExit
+    return answer
+
+
+def validate(name, url):
+    if not isinstance(name, str) or not name.isprintable() or name in commands or not name.strip():
+        raise ValueError("Invalid or reserved name")
+    if not isinstance(url, str) or not url.isprintable() or any(c.isspace() for c in url):
+        raise ValueError("Invalid URL")
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        raise ValueError("Expected an HTTP(S) URL")
+
+
+def save(links):
+    with NamedTemporaryFile("w", dir=store.parent, delete=False) as tmp:
+        json.dump(links, tmp, indent=2)
+    os.replace(tmp.name, store)
+
+
+def main():
+    store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = os.open(store.parent, os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not store.exists() and (seed := os.getenv("QUICK_LINKS_SEED")):
+        validate("Home", seed)
+        save({"Home": seed})
+    links = json.loads(store.read_text()) if store.exists() else {}
+    if not isinstance(links, dict):
+        raise ValueError("Expected a name → URL object")
+    for name, url in links.items():
+        validate(name, url)
+    choice = ask("Quick links", [*links, *commands])
+    if choice in links:
+        os.close(lock)
+        raise SystemExit(subprocess.call(["xdg-open", links[choice]]))
+    if choice != ":new" and not links:
+        return
+    old = "" if choice == ":new" else ask(choice, links)
+    if choice == ":delete":
+        if ask(f"Delete {old}?", ["Cancel", "Delete"]) != "Delete":
+            return
+        del links[old]
+    else:
+        name = ask("Name", initial=old)
+        url = ask("URL", initial=links.get(old, ""))
+        validate(name, url)
+        if name != old and name in links:
+            raise ValueError("Name already exists")
+        if old:
+            del links[old]
+        links[name] = url
+    save(links)
+
+
+try:
+    main()
+except (OSError, ValueError) as error:
+    subprocess.run(["rofi", "-e", str(error)])
+    raise SystemExit(str(error))

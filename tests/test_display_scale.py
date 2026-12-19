@@ -130,6 +130,7 @@ class DisplayScaleTests(unittest.TestCase):
         tool = self.load()
         settings = self.prepare(tool)
         state = self.snapshot()
+        state[0]['focused'], state[1]['focused'] = True, False
         applied = []
 
         def apply(mode, outputs):
@@ -147,7 +148,7 @@ class DisplayScaleTests(unittest.TestCase):
         self.assertEqual(json.loads(tool.display.SETTINGS.read_text()), settings)
         self.assertEqual(tool.display.PATH.read_text(), 'left\n')
         self.assertEqual(len(applied), 1)
-        self.assertIn(('dispatch', 'focusmonitor', 'DP-4'), [c.args for c in hypr.call_args_list])
+        self.assertIn(('dispatch', 'focusmonitor', state[0]['name']), [c.args for c in hypr.call_args_list])
 
     def test_apply_or_save_failure_restores_current_scales_and_settings(self):
         import copy

@@ -15,3 +15,5 @@ mako
 hyprland
 waybar
 ttf-dejavu
+ghostty
+neovim

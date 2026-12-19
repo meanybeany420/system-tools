@@ -56,6 +56,9 @@ class InstalledToolsTests(unittest.TestCase):
             if source.is_file():
                 installed = self.home / '.local/bin' / source.name
                 self.assertEqual(source.read_bytes(), installed.read_bytes())
+                if source.suffix in ('.lua', '.py'):
+                    self.assertFalse(os.access(installed, os.X_OK))
+                    continue
                 result = self.tool(source.name, '--help')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('usage:', result.stdout.lower())
@@ -70,7 +73,7 @@ class InstalledToolsTests(unittest.TestCase):
         self.assertEqual(shell.returncode, 0, shell.stderr)
         self.assertIn(str(self.home / '.local/bin/quick-audio'), shell.stdout)
         self.assertFalse((self.home / 'FAKE-command-calls').exists())
-        self.assertEqual(len(list((self.home / 'data/applications').glob('*.desktop'))), 6)
+        self.assertEqual(len(list((self.home / 'data/applications').glob('*.desktop'))), 9)
 
     @unittest.skipUnless(shutil.which('gio'), 'gio unavailable')
     def test_display_scale_launcher_opens_only_one_cancellable_box(self):

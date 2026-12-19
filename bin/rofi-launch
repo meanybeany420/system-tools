@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "${1:-apps}" in
+    -h|--help) printf 'Usage: rofi-launch [apps|tools]\n'; exit 0 ;;
+    apps) set -- ;;
+    tools) set -- -drun-categories X-RofiTools -display-drun Tools ;;
+    *) printf 'Usage: rofi-launch [apps|tools]\n' >&2; exit 2 ;;
+esac
+exec rofi -modes drun -show drun -show-icons -matching fuzzy -sort -sorting-method fzf-v2 \
+    -kb-accept-entry 'Control+m,Return,KP_Enter' -kb-remove-to-eol '' \
+    -kb-row-down 'Down,Control+n,Control+j' -kb-row-up 'Up,Control+p,Control+k' "$@"

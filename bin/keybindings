@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Search configured shortcuts without executing configuration files."""
+import argparse
+import os
+import re
+import subprocess
+from pathlib import Path
+
+home = Path.home()
+cfg = Path(os.getenv("XDG_CONFIG_HOME") or home / ".config")
+sources = {
+    "Hyprland": sorted((cfg / "hypr").rglob("*.lua")) + [cfg / "hypr/hyprland.conf"],
+    "tmux": [home / ".tmux.conf", cfg / "tmux/tmux.conf"],
+    "Ghostty": [cfg / "ghostty/config", cfg / "ghostty/config.ghostty"],
+}
+patterns = {
+    "Hyprland": r"bind\w*\s*=",
+    "tmux": r"bind(?:-key)?\s+",
+    "Ghostty": r"keybind\s*=",
+}
+
+
+def bindings(app, path):
+    if not path.is_file():
+        return
+    text = path.read_text(errors="replace")
+    if path.suffix != ".lua":
+        for line in text.splitlines():
+            if re.match(patterns[app], line.strip()):
+                yield line.strip()
+        return
+    # shortcut: show source expressions for computed keys; use IPC for expanded runtime bindings.
+    variables = dict(re.findall(r'''(?m)^\s*(?:local\s+)?(\w+)\s*=\s*["']([^"'\n]+)["']\s*(?:--.*)?$''', text))
+    lines = iter(text.splitlines())
+    for line in lines:
+        match = re.match(r"\s*(?:(?:local\s+)?\w+\s*=\s*)?hl\.bind\s*\((.*)", line)
+        if not match:
+            continue
+        body = match[1].strip()
+        while not (end := re.search(r"\)\s*;?\s*(?:--.*)?$", body)):
+            part = next(lines, None)
+            if part is None:
+                return
+            body += " " + part.strip()
+        key, _, action = body[:end.start()].strip().partition(",")
+        chord = "".join(variables.get(p.strip(), p.strip().strip("\\\"'")) for p in key.split(".."))
+        yield f"{chord} — {action.strip()}"
+
+
+def menu(prompt, rows):
+    args = ["rofi", "-dmenu", "-i", "-kb-row-down", "Down,Control+n,Control+j",
+        "-kb-row-up", "Up,Control+p,Control+k", "-kb-remove-to-eol", "",
+        "-kb-accept-entry", "Control+m,Return,KP_Enter", "-no-custom", "-theme-str", "inputbar { children: [ prompt, entry ]; }", "-p", prompt]
+    result = subprocess.run(args, input="\n".join(rows), text=True, stdout=subprocess.PIPE)
+    if result.returncode:
+        raise SystemExit
+    return result.stdout.strip()
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--app", type=str.lower, choices=[app.lower() for app in sources])
+parser.add_argument("--list", action="store_true", help="print matching shortcuts instead of opening Rofi")
+parser.add_argument("--grep", help="print lines containing this text (case-insensitive)")
+args = parser.parse_args()
+printing = args.list or args.grep is not None
+selected = args.app or ("all" if printing else menu("Application", ["All", *sources]).lower())
+rows = []
+for app, paths in sources.items():
+    if selected in ("all", app.lower()):
+        for path in paths:
+            for binding in bindings(app, path):
+                row = f"{app}  ·  {binding.replace(chr(0), ' ')}"
+                if not args.grep or args.grep.casefold() in row.casefold():
+                    rows.append(row)
+if printing:
+    for row in rows:
+        print(row)
+else:
+    menu("Search shortcuts", rows or ["No configured shortcuts found"])

@@ -1,0 +1,248 @@
+#!/usr/bin/python3
+"""Select and reload a local Hyprland desktop theme."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'desktop-themes'
+FILES = ('hyprland.lua', 'hyprpaper.conf', 'hyprlock.conf', 'waybar.css',
+         'spotlight.rasi', 'quick-audio.rasi', 'ghostty.conf', 'mako.conf')
+ID = re.compile(r'[a-z][a-z0-9-]*')
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        raise RuntimeError(f'{args[0]}: {(result.stderr or result.stdout).strip() or result.returncode}')
+    return result.stdout.strip()
+
+
+def selected(root):
+    name = os.readlink(root / 'current')
+    if name == 'current' or not ID.fullmatch(name) or (root / name).is_symlink() or not (root / name).is_dir():
+        raise ValueError('Invalid current theme link')
+    return name
+
+
+def switch(root, name, preflight, apply):
+    folder = root / name
+    if not ID.fullmatch(name) or folder.is_symlink() or not folder.is_dir():
+        raise ValueError(f'Unknown theme: {name}')
+    lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = root / selected(root)
+        preflight(folder)
+        with tempfile.TemporaryDirectory(dir=root, prefix='.switch-') as tmp:
+            link = Path(tmp) / 'current'
+
+            def publish(target):
+                link.symlink_to(target.name)
+                link.replace(root / 'current')
+
+            try:
+                if folder != old:
+                    publish(folder)
+                apply(folder)
+                if folder != old:
+                    history = Path(tmp) / 'previous'
+                    history.write_text(old.name)
+                    history.replace(root / '.previous')
+            except (Exception, KeyboardInterrupt) as error:
+                if folder == old or selected(root) == old.name:
+                    raise
+                publish(old)
+                try:
+                    apply(old)
+                except (Exception, KeyboardInterrupt) as rollback:
+                    raise RuntimeError(f'{error}; restored selection to {old.name}, but reload failed: {rollback}') from error
+                raise RuntimeError(f'{error}; restored {old.name}') from error
+    finally:
+        os.close(lock)
+
+
+def wallpapers(folder):
+    # shortcut: fixed per-output images only, extend the parser if slideshows are needed
+    pattern = re.compile(r'wallpaper\s*\{\s*monitor\s*=\s*([^\s,]+)\s*\n'
+                         r'\s*path\s*=\s*([^,\n]+)\n\s*fit_mode\s*=\s*(cover|contain|tile|fit)\s*\}')
+    text = '\n'.join(line.partition('#')[0] for line in (folder / 'hyprpaper.conf').read_text().splitlines())
+    blocks = pattern.findall(text)
+    if not blocks or pattern.sub('', text).strip() or len({output for output, _, _ in blocks}) != len(blocks):
+        raise ValueError('Expected distinct wallpaper output blocks')
+    for _, path, _ in blocks:
+        if not Path(path).is_absolute() or not Path(path).is_file():
+            raise ValueError(f'Missing wallpaper: {path}')
+    return blocks
+
+
+def validate(folder):
+    for name in FILES:
+        if not (folder / name).is_file():
+            raise ValueError(f'Missing theme file: {name}')
+    wallpapers(folder)
+    run('luac', '-p', str(folder / 'hyprland.lua'))
+    for name in ('spotlight.rasi', 'quick-audio.rasi'):
+        run('rofi', '-no-config', '-theme', str(folder / name), '-dump-theme')
+    run('ghostty', '+validate-config', f'--config-file={folder / "ghostty.conf"}')
+
+
+def reload_process(name, optional=False):
+    signature = os.environ['HYPRLAND_INSTANCE_SIGNATURE']
+    sent = False
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if (proc / 'comm').read_text().strip() != name:
+                continue
+            with os.fdopen(os.pidfd_open(int(proc.name)), 'rb', closefd=True) as fd:
+                if f'HYPRLAND_INSTANCE_SIGNATURE={signature}'.encode() not in (proc / 'environ').read_bytes().split(b'\0'):
+                    continue
+                mask = re.search(r'^SigCgt:\s*([a-f0-9]+)', (proc / 'status').read_text(), re.M)
+                if not mask or not int(mask[1], 16) & (1 << (signal.SIGUSR2 - 1)):
+                    raise RuntimeError(f'{name} has no SIGUSR2 reload handler')
+                signal.pidfd_send_signal(fd.fileno(), signal.SIGUSR2)
+                sent = True
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    if not sent and not optional:
+        raise RuntimeError(f'No {name} process in this session')
+
+
+def reload_wallpapers(folder):
+    for attempt in range(4):
+        try:
+            return set_wallpapers(folder)
+        except RuntimeError as error:
+            if not str(error).endswith('Invalid monitor') or attempt == 3:
+                raise
+            time.sleep(0.2)
+
+
+def set_wallpapers(folder):
+    monitors = json.loads(run('hyprctl', 'monitors', '-j'))
+    if not isinstance(monitors, list) or any(not isinstance(m, dict) or not isinstance(m.get('name'), str) for m in monitors):
+        raise ValueError('Hyprland returned an invalid monitor list')
+    drawing = dict(line.split(': ', 1) for line in run('hyprctl', 'hyprpaper', 'listactive').splitlines())
+    # The display controller can briefly report an output that has no wallpaper surface.
+    connected = {item['name'] for item in monitors if not item.get('disabled')} & drawing.keys()
+    expected = {}
+    for output, path, fit in wallpapers(folder):
+        if output not in connected:
+            continue
+        run('hyprctl', 'hyprpaper', 'wallpaper', f'{output},{path},{fit}')
+        expected[output] = str(Path(path).resolve())
+    if not expected:
+        raise RuntimeError('No configured wallpaper output is active')
+    for _ in range(25):
+        observed = dict(line.split(': ', 1) for line in run('hyprctl', 'hyprpaper', 'listactive').splitlines())
+        if all(observed.get(output) == path for output, path in expected.items()):
+            return
+        time.sleep(0.08)
+    raise RuntimeError('Hyprpaper did not report the requested wallpaper')
+
+
+def reload_hyprland():
+    reply = run('hyprctl', 'reload')
+    errors = run('hyprctl', 'configerrors')
+    if reply != 'ok' or errors:
+        raise RuntimeError(f'Hyprland: {errors or reply}')
+
+
+def apply_theme(folder):
+    problems = []
+    for reload in (lambda: reload_wallpapers(folder), reload_hyprland,
+                   lambda: run('makoctl', 'reload'), lambda: reload_process('waybar'),
+                   lambda: reload_process('ghostty', optional=True)):
+        try:
+            reload()
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            problems.append(str(error))
+    if problems:
+        raise RuntimeError('; '.join(problems))
+
+
+def choose():
+    names = sorted(path.name for path in ROOT.iterdir() if ID.fullmatch(path.name)
+                   and path.name != 'current' and path.is_dir() and not path.is_symlink())
+    current = selected(ROOT)
+    labels = {'black-glass': 'Black Glass', 'rat-404': 'RAT/404', 'ext3-phosphor': 'EXT3 Phosphor',
+              'bean-classic': 'Bean Classic — Slate Edition', 'ext3-hotwire': 'EXT3 — Hotwire'}
+    favourites = ROOT / '.favourites'
+    previous = ROOT / '.previous'
+    last = previous.read_text().strip() if previous.is_file() else None
+    stars = set(favourites.read_text().split()).intersection(names) if favourites.is_file() else set()
+    previews = {}
+    for name in names:
+        config = ROOT / name / 'ghostty.conf'
+        colours = re.findall(r'#[0-9a-fA-F]{6}', config.read_text()) if config.is_file() else []
+        previews[name] = ''.join(f'<span foreground="{c}">██</span>' for c in dict.fromkeys(colours[:10]))
+    cursor = current
+    while True:
+        names.sort(key=lambda n: (n not in stars, n))
+        rows = []
+        for name in names:
+            label = labels.get(name, name.replace('-', ' ').title())
+            marker = ' · active' if name == current else ' · previous' if name == last else ''
+            rows.append(('★ ' if name in stars else '') + label + marker + '  ' + previews[name])
+        result = subprocess.run(['rofi', '-dmenu', '-i', '-markup-rows', '-p', 'F2 ★ · F3 previous',
+                                 '-theme-str', 'inputbar { children: [ prompt, entry ]; } window { width: 800px; }',
+                                 '-kb-accept-entry', 'Return,KP_Enter,Control+m', '-kb-remove-to-eol', '',
+                                 '-kb-row-down', 'Down,Control+n,Control+j', '-kb-row-up', 'Up,Control+p,Control+k',
+                                 '-no-custom', '-format', 'i', '-kb-custom-1', 'F2', '-kb-custom-2', 'F3',
+                                 '-selected-row', str(names.index(cursor))],
+                                input='\n'.join(rows), capture_output=True, text=True)
+        if result.returncode == 1:
+            return None
+        if result.returncode == 11:
+            if last not in names:
+                raise ValueError('No previous theme saved')
+            return last
+        if result.returncode not in (0, 10) or not result.stdout.strip().isdecimal():
+            raise RuntimeError(result.stderr or 'Invalid theme selection')
+        cursor = names[int(result.stdout)]
+        if result.returncode == 0:
+            return cursor
+        stars.symmetric_difference_update({cursor})
+        with tempfile.NamedTemporaryFile('w', dir=ROOT, delete=False) as tmp:
+            tmp.write('\n'.join(sorted(stars)))
+        os.replace(tmp.name, favourites)
+
+
+def main():
+    def terminate(signum, frame):
+        raise KeyboardInterrupt('interrupted by SIGTERM')
+
+    signal.signal(signal.SIGTERM, terminate)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('theme', nargs='?', help='theme ID; omit to open Rofi')
+    parser.add_argument('--status', action='store_true', help='show saved theme without reloading anything')
+    args = parser.parse_args()
+    try:
+        if args.status:
+            print(selected(ROOT))
+            return 0
+        if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+            raise RuntimeError('Run the switcher from the Hyprland session')
+        name = args.theme if args.theme is not None else choose()
+        if name is not None:
+            switch(ROOT, name, validate, apply_theme)
+            print(name)
+    except (OSError, RuntimeError, ValueError, IndexError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+        print(f'theme-switch: {error}', file=sys.stderr)
+        if args.theme is None and not args.status:
+            subprocess.run(['notify-send', 'Theme switch failed', str(error)], check=False)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -60,11 +60,17 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(list((self.home / 'run').iterdir()), [])
 
     def test_menus_ignore_global_rofi_config_and_use_xdg_themes(self):
-        for name in ('quick-audio', 'quick-brightness', 'focus-mode', 'display-menu', 'clipboard-stack'):
+        for name in ('quick-audio', 'quick-brightness', 'focus-mode', 'display-menu'):
             with self.subTest(tool=name):
                 module = self.load(name)
-                if name == 'clipboard-stack':
-                    module.store(b'isolated test', 'text')
+                if name == 'display-menu':
+                    setattr(module, 'monitors', self.snapshot)
+                if name.startswith('quick-'):
+                    devices = patch.object(module.quick_levels, 'devices', return_value=[('Test', ['mock'])])
+                    levels = patch.object(module.quick_levels, 'read_level', return_value=(42, 100, ''))
+                    devices.start(); levels.start()
+                    self.addCleanup(devices.stop)
+                    self.addCleanup(levels.stop)
                 with patch.object(module.subprocess, 'run', return_value=Mock(returncode=1, stdout='', stderr='')) as run:
                     with patch.object(module.sys, 'argv', [name]):
                         module.main()
@@ -385,20 +391,23 @@ print("Lua staged transitions and bounded failure passed")
         clipboard = self.load('clipboard-stack')
         for i in range(12):
             clipboard.store(f'item {i}'.encode(), 'text')
-        self.assertEqual(len(clipboard.entries()), 10)
-        self.assertEqual(clipboard.entries()[-1][2], b'item 2')
+        def entries():
+            with clipboard.database() as db:
+                return db.execute('SELECT id, kind, content FROM items ORDER BY id DESC').fetchall()
+        self.assertEqual(len(entries()), 10)
+        self.assertEqual(entries()[-1][2], b'item 2')
         content = b'multiline\nwith\ttabs\x00and bytes'
         clipboard.store(content, 'text')
         clipboard.store(b'item 11', 'text')
         clipboard.store(content, 'text')
-        self.assertEqual(clipboard.entries()[0][2], content)
-        self.assertEqual(sum(row[2] == content for row in clipboard.entries()), 1)
+        self.assertEqual(entries()[0][2], content)
+        self.assertEqual(sum(row[2] == content for row in entries()), 1)
         clipboard.store(b'x' * (5 * 1024 * 1024 + 1), 'image')
-        self.assertEqual(clipboard.entries()[0][2], content)
-        with patch.object(clipboard.subprocess, 'run', side_effect=[Mock(returncode=0, stdout='0\n'), Mock(returncode=0)]) as run:
-            clipboard.menu()
-            self.assertEqual(run.call_args_list[1].kwargs['input'], content)
-            self.assertEqual(run.call_args_list[1].args[0][0], 'wl-copy')
+        self.assertEqual(entries()[0][2], content)
+        with patch.object(clipboard.subprocess, 'run') as run:
+            clipboard.ui('copy', str(entries()[0][0]))
+            self.assertEqual(run.call_args.kwargs['input'], content)
+            self.assertEqual(run.call_args.args[0][0], 'wl-copy')
         for state in ('sensitive', 'nil', 'clear'):
             with patch.dict(os.environ, CLIPBOARD_STATE=state), \
                  patch.object(clipboard.sys, 'argv', ['clipboard-stack', 'store', 'text']), \
@@ -466,7 +475,7 @@ print("Lua staged transitions and bounded failure passed")
     def test_empty_xdg_variables_use_home_defaults(self):
         empty = {name: '' for name in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR')}
         with patch.dict(os.environ, empty):
-            for name in ('quick-audio', 'quick-brightness', 'focus-mode', 'display-menu', 'clipboard-stack'):
+            for name in ('quick-audio', 'quick-brightness', 'focus-mode', 'display-menu'):
                 module = self.load(name)
                 expected = 'quick-audio.rasi' if name.startswith('quick-') else 'system-tools.rasi'
                 self.assertEqual(module.THEME, self.home / '.config/rofi' / expected, name)
@@ -490,7 +499,7 @@ print("Lua staged transitions and bounded failure passed")
                     module.main()
             self.assertTrue(all(c.args[0][0] == command for c in run.call_args_list))
             self.assertIn('42%', run.call_args_list[0].args[0])
-            for invalid in ('101', '-1', '1.5', 'hello'):
+            for invalid in ('151' if name == 'quick-audio' else '101', '-1', '1.5', 'hello'):
                 with self.subTest(tool=name, value=invalid), patch.object(module.subprocess, 'run') as run:
                     with patch.object(module.sys, 'argv', [name, invalid]):
                         with self.assertRaises(ValueError):
