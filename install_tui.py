@@ -30,6 +30,22 @@ LABELS = {**TOOLS, 'terminal': 'Zsh: Ctrl+X & scrollback', 'rofi-launch': 'Rofi 
           'system-tools-doctor': 'System Tools doctor'}
 
 
+DESCRIPTIONS = {
+    'terminal': 'Edit prompts and search output',
+    'clipboard-stack': 'Search and reuse copied items',
+    'quick-audio': 'Adjust output volume',
+    'quick-brightness': 'Adjust screen brightness',
+    'quick-links': 'Save and open favourite links',
+    'docfinder': 'Find PDF and HTML files',
+    'keybindings': 'Look up keyboard shortcuts',
+    'focus-mode': 'Start a focus timer',
+    'display-menu': 'Switch monitor layouts',
+    'display-scale': 'Change monitor scaling',
+    'rofi-launch': 'Search apps and tools',
+    'system-tools-doctor': 'Check dependencies and files',
+}
+
+
 def distro():
     try:
         info = platform.freedesktop_os_release()
@@ -103,12 +119,16 @@ def menu(screen):
         line(1, ' Local files only. No sudo, packages or shell edits.')
         rows = height - 7
         if review is None:
-            line(3, ' SELECT TOOLS                    CHECKS', curses.A_BOLD)
+            wide = width >= 80
+            line(2, ' ' + DESCRIPTIONS[keys[cursor]] if not wide else '', curses.A_BOLD)
+            heading = f'{"DESCRIPTION":32} ' if wide else ''
+            line(3, ' SELECT TOOLS                    ' + heading + 'CHECKS', curses.A_BOLD)
             start = max(0, cursor - rows + 1)
             for n, key in enumerate(keys[start:start + rows], start):
                 mark = '-' if blocked[key] else 'x' if key in chosen else ' '
                 status = ', '.join(blocked[key]) or 'OK'
-                line(4 + n - start, f' [{mark}] {LABELS[key]:27} {status}',
+                description = f'{DESCRIPTIONS[key]:32} ' if wide else ''
+                line(4 + n - start, f' [{mark}] {LABELS[key]:27} {description}{status}',
                      curses.A_REVERSE if cursor == n else 0)
             line(height - 3, f' {len(chosen)} selected   [-] unavailable   {cursor+1}/{len(keys)}')
             line(height - 2, ' j/k move  Space toggle  a all  Enter review  q quit')

@@ -9,6 +9,11 @@ import install_tui as tui
 
 
 class Menu(unittest.TestCase):
+    def test_every_tool_has_a_short_description(self):
+        self.assertEqual(set(tui.DESCRIPTIONS), set(tui.OPTIONS))
+        for text in tui.DESCRIPTIONS.values():
+            self.assertTrue(0 < len(text.strip()) <= 32)
+
     def test_distro(self):
         for name in ['Arch Linux', 'Ubuntu 24.04 LTS', 'Fedora Linux']:
             with patch('platform.freedesktop_os_release', return_value={'PRETTY_NAME': name}):
