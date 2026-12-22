@@ -4,6 +4,14 @@ A few tools I use on my Arch / Hyprland setup. Volume, brightness, display switc
 
 Mostly little things I wanted a quick menu for.
 
+## Pick what to install
+
+From the checkout run `./install.sh --tui` (Python 3.10+ with curses). It reads your distro name, checks for required commands and shows unavailable tools. It doesn't install packages, upgrade the OS or edit shell startup files.
+
+Move with `j/k` or arrows, press Space to select, `a` for all available, Enter to review files and `y` to install. `q` cancels. Changed files get private backups. The menu protects an existing custom clipboard. Display Scale also installs Display Menu.
+
+Select Zsh for Ctrl+X and scrollback, then use the printed `source` command. Full history needs tmux. The checks don't verify hardware or running audio services.
+
 ## Just the terminal tools
 
 From the checkout in Zsh, with `nvim` on PATH:

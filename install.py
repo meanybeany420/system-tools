@@ -118,27 +118,35 @@ class Deployer:
         return True
 
 
-def install():
+def desktop_files(selected=None):
     home = xdg('HOME', str(Path.home()))
     config = xdg('XDG_CONFIG_HOME', str(home / '.config'))
     data = xdg('XDG_DATA_HOME', str(home / '.local/share'))
-    deploy = Deployer(xdg('XDG_STATE_HOME', str(home / '.local/state')))
-    print(f'Private install log: {deploy.state / "install.log"}')
-    print(f'Conflict backups (only when needed): {deploy.backups}')
     planned = []
     for source in sorted((ROOT / 'bin').iterdir()):
-        if source.is_file():
+        if source.is_file() and (selected is None or source.name in selected):
             planned.append((home / '.local/bin' / source.name, source.read_bytes(), 0o644 if source.suffix in ('.lua', '.py') else 0o755))
     for directory in ('rofi', 'hypr'):
         for source in sorted((ROOT / 'config' / directory).iterdir()):
+            if selected is not None and source.name not in selected:
+                continue
             if source.is_file() and source.name not in ('config.rasi', 'hyprland.conf', 'hyprland.lua'):
                 planned.append((config / directory / source.name, source.read_bytes(), 0o644))
     for command, name in TOOLS.items():
+        if selected is not None and command not in selected:
+            continue
         categories = 'Utility;' if command == 'clipboard-stack' else 'Utility;X-RofiTools;'
         text = ('[Desktop Entry]\nType=Application\nVersion=1.0\n' + f'Name={name}\n'
                 + f'Exec={desktop_exec(home / ".local/bin" / command)}\n'
                 + f'Terminal=false\nCategories={categories}\n')
         planned.append((data / 'applications' / f'system-tools-{command}.desktop', text.encode(), 0o644))
+    return planned
+
+
+def install():
+    home = xdg('HOME', str(Path.home()))
+    config = xdg('XDG_CONFIG_HOME', str(home / '.config'))
+    planned = desktop_files()
     snippet = config / 'system-tools/path.bash'
     local_bin = shlex.quote(str(home / '.local/bin'))
     text = f'# Managed by system-tools; no shell or service changes.\ncase ":$PATH:" in\n  *:{local_bin}:*) ;;\n  *) export PATH={local_bin}:"$PATH" ;;\nesac\n'
@@ -166,6 +174,16 @@ def install():
         updated = existing + (b'\n' if existing and not existing.endswith(b'\n') else b'') + block
     mode = stat.S_IMODE(rc.stat().st_mode) if rc.exists() else 0o644
     planned.append((rc, updated, mode))
+    apply(planned)
+    print('Installed. Open a new Bash terminal or source ~/.bashrc for PATH.')
+    print('No services, clipboard watcher, compositor reload, or hardware changes were performed.')
+    print('Optional startup configuration is separate; consult README.md before enabling it.')
+
+
+def apply(planned):
+    deploy = Deployer(xdg('XDG_STATE_HOME', str(Path.home() / '.local/state')))
+    print(f'Private install log: {deploy.state / "install.log"}')
+    print(f'Conflict backups (only when needed): {deploy.backups}')
     # Validate all sources and destinations before changing any user files.
     for path, _, _ in planned:
         safe_parents(path)
@@ -173,9 +191,6 @@ def install():
             raise ValueError(f'Refusing to replace non-file destination: {path}')
     for path, content, mode in planned:
         deploy.write(path, content, mode)
-    print('Installed. Open a new Bash terminal or source ~/.bashrc for PATH.')
-    print('No services, clipboard watcher, compositor reload, or hardware changes were performed.')
-    print('Optional startup configuration is separate; consult README.md before enabling it.')
 
 
 def main():

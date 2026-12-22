@@ -5,6 +5,9 @@ script=${BASH_SOURCE[0]}
 script_dir=${script%/*}
 [[ $script_dir != "$script" ]] || script_dir=.
 root=$(cd -- "$script_dir" && pwd)
+if [[ $# == 1 && $1 == --tui ]]; then
+    exec python3 -B "$root/install_tui.py"
+fi
 dry_run=false
 skip_packages=false
 for arg in "$@"; do
@@ -18,6 +21,7 @@ done
 for arg in "$@"; do
     if [[ $arg == --help || $arg == -h ]]; then
         printf '%s\n' 'Usage: ./install.sh [--dry-run] [--skip-packages] [--help]' \
+          './install.sh --tui: select tools in a terminal. No packages or shell edits.' \
           'Default: sudo pacman -Syu --needed -- <packages>, then per-user deployment.' \
           '--dry-run: Bash-only preview; no writes, sudo, or package calls.' \
           '--skip-packages: offline deployment with already-installed dependencies.' \

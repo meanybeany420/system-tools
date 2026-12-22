@@ -12,6 +12,9 @@ bindkey -M vicmd '^x' edit-command-line
 
 clips() {
   local dir=${CLIPBOARD_STACK_DIR:-$SYSTEM_TOOLS_ROOT/bin}
+  if [[ -z ${CLIPBOARD_STACK_DIR:-} && ! -x $dir/clipboard-stack ]]; then
+    dir=$HOME/.local/bin
+  fi
   [[ -x $dir/clipboard-stack && -r $dir/clipboard-ui.lua ]] || return 1
   command nvim -u NONE -i NONE -n --noplugin -S "$dir/clipboard-ui.lua"
 }
