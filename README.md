@@ -4,7 +4,24 @@ A few tools I use on my Arch / Hyprland setup. Volume, brightness, display switc
 
 Mostly little things I wanted a quick menu for.
 
-## Install
+## Just the terminal tools
+
+From the checkout in Zsh, with `nvim` on PATH:
+
+```zsh
+source ./optional/terminal.zsh
+printf 'one\ntwo\n' | scrollback
+```
+
+- Ctrl+X edits your pending command in Neovim. Ctrl+X again saves it back to the prompt. Only shell Enter runs it. This takes over Zsh's Ctrl+X prefix.
+- `scrollback` in a tmux pane opens its retained history. Elsewhere use `command | scrollback`. A pipe only sees that command's output. `y` uses Neovim's system clipboard provider where available.
+- `clips` opens the bundled clipboard in the current terminal. It still needs Python and Wayland clipboard tools. Start `bin/clipboard-watch` separately to record copies. History is unencrypted.
+
+For the newer [Oil Clipboard Stack](https://github.com/meanybeany420/oil-clipboard-stack), set `CLIPBOARD_STACK_DIR` to its absolute `.local/bin` directory and use that checkout's watcher instead. Don't run both watchers. For the native Ghostty shortcuts see [Ghostty scrollback](https://github.com/meanybeany420/ghostty-scrollback-nvim).
+
+This doesn't run the installer or change your startup files. To keep it, source the module by absolute path at the end of `.zshrc`. Skip that step if you already have a custom Ctrl+X widget you want to keep.
+
+## Install the desktop tools
 
 ```sh
 git clone https://github.com/meanybeany420/system-tools.git
